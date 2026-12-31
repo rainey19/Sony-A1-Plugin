@@ -27,6 +27,7 @@ if str(TOOLS_DIR) not in sys.path:
 
 import a1_manager
 import a1_transport
+import decode_lens_probe
 import decode_precap
 import verify
 
@@ -34,7 +35,7 @@ import verify
 class RepoIntegrityTests(unittest.TestCase):
     def test_01_manifest_all_artifacts_match(self):
         count = verify.check_manifest()
-        self.assertEqual(count, 34)
+        self.assertEqual(count, 35)
 
     def test_02_card_files_and_release_zip(self):
         verify.check_card(ROOT / "card-files", require_models=True)
@@ -296,6 +297,7 @@ class RepoIntegrityTests(unittest.TestCase):
             ["verify-card", "E:/", "--require-models"],
             ["disable-card", "E:"],
             ["enable-card", "E:"],
+            ["probe-lens", "--label", "A-sony"],
             ["fetch-log"],
             ["uninstall-loader", "--yes-i-accept-flash-risk"],
             ["restore-stage1", "--yes-i-accept-flash-risk"],
@@ -499,6 +501,86 @@ class NorBackupTests(unittest.TestCase):
                  mock.patch("builtins.input", side_effect=["5", "6", "q"]):
                 self.assertEqual(self.run_tool()[0], 0)
                 install.assert_called_once_with(auto_confirm=False)
+
+
+class LensProbeTests(unittest.TestCase):
+    REGIONS = ((0x01AD5C70, 640), (0x01486C20, 32), (0x01486A00, 64), (0x0148700C, 160), (0x0156E940, 80), (0x010BC9E4, 16))
+
+    def capture(self, edits=None, *, status=0, samples=2, ok_mask=0x3F, counter=False):
+        """Synthetic accepted type-1 lens; edits maps (region index, offset) to a byte value."""
+        data = [bytearray(length) for _va, length in self.REGIONS]
+        data[0][34], data[0][36:38], data[0][43:45] = 1, b"\x20\x01", b"\x34\x12"
+        data[0][379:387] = b"FE TEST\0"
+        data[1][12:16] = struct.pack("<I", 0x01AD5C70)
+        data[2][32] = 4
+        data[5][0:2] = b"\xff\xff"
+        for (region, off), value in (edits or {}).items():
+            data[region][off] = value
+        out = struct.pack("<8s4I", b"A1LENSP1", 1, status, len(self.REGIONS), samples)
+        out += b"".join(struct.pack("<2I", *r) for r in self.REGIONS)
+        for i in range(samples):
+            if counter:
+                data[3][40] = i
+            out += struct.pack("<Q2I", i * 100_000, ok_mask, 0) + b"".join(data)
+        return out
+
+    def matches(self, edits):
+        regions = decode_lens_probe.parse(self.capture(edits))["samples"][0]["regions"]
+        return [name[:2] for name, hit in decode_lens_probe.checks(regions).items() if hit]
+
+    def test_fields_and_each_rejection_check(self):
+        f = decode_lens_probe.fields(decode_lens_probe.parse(self.capture())["samples"][0]["regions"])
+        self.assertEqual((f["lens_id"], f["lens_type"], f["lens_class"], f["lens_version"]), (0x1234, 1, 4, 0x120))
+        self.assertEqual(f["lens_name"], "FE TEST")
+        self.assertEqual(self.matches({}), [])
+        self.assertEqual(self.matches({(0, 34): 2}), [])
+        self.assertEqual(self.matches({(0, 34): 3}), ["R1"])
+        self.assertEqual(self.matches({(0, 38): 1}), ["R2"])
+        self.assertEqual(self.matches({(0, 452): 1}), ["R3"])
+        self.assertEqual(self.matches({(0, 445): 5, (5, 1): 4}), ["R4"])
+
+    def test_unusable_records_are_not_evaluated(self):
+        empty = {(0, off): 0 for off in (34, 36, 37, 43, 44)}
+        for raw in (self.capture(empty), self.capture({(1, 12): 0}), self.capture(ok_mask=0x3E)):
+            cap = decode_lens_probe.parse(raw)
+            self.assertIsNone(decode_lens_probe.checks(cap["samples"][0]["regions"]))
+            self.assertIn("checks were not evaluated", decode_lens_probe.report(cap))
+
+    def test_differences_ignore_values_that_change_within_a_capture(self):
+        a = decode_lens_probe.parse(self.capture(counter=True))
+        b = decode_lens_probe.parse(self.capture({(0, 60): 7, (3, 8): 9}, counter=True))
+        self.assertEqual(decode_lens_probe.differences([a, b], "record"), [(60, [0, 7])])
+        self.assertEqual(decode_lens_probe.differences([a, b], "startup"), [(8, [0, 9])])
+
+    def test_rejects_damaged_captures_and_reports_probe_errors(self):
+        good = self.capture()
+        for bad in (b"", good[:-1], good + b"\0", good[:30], b"X" + good[1:]):
+            with self.assertRaises(ValueError):
+                decode_lens_probe.parse(bad)
+        failed = decode_lens_probe.parse(self.capture(status=5, samples=0))
+        self.assertIn("does not match stock 4.00", decode_lens_probe.report(failed))
+
+    def test_probe_source_matches_decoder_layout(self):
+        src = (ROOT / "src" / "lens-probe" / "lens_probe_ro.c").read_text(encoding="utf-8")
+        table = src.split("k_regions[] = {", 1)[1].split("};", 1)[0]
+        found = tuple((int(va, 16), int(n)) for va, n in re.findall(r"\{ (0x[0-9A-F]+)u,\s+(\d+)u \}", table))
+        self.assertEqual(found, self.REGIONS)
+        self.assertEqual(set(decode_lens_probe.REGION_NAMES), {va for va, _n in found})
+
+    def test_manager_saves_capture_and_checks_label(self):
+        raw = self.capture()
+        camera = mock.Mock()
+        camera.run_module_once.return_value = raw
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(
+            a1_manager, "SESSIONS_DIR", Path(td)
+        ), mock.patch.object(a1_transport, "live_camera", return_value=contextlib.nullcontext()), mock.patch.object(
+            a1_transport, "CameraFiles", return_value=camera
+        ), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(a1_manager.cmd_probe_lens("A-sony"), 0)
+            self.assertEqual([p.read_bytes() for p in Path(td).rglob("A-sony.bin")], [raw])
+            with self.assertRaises(ValueError):
+                a1_manager.cmd_probe_lens("../escape")
+        camera.preflight_ilce1_400.assert_called_once()
 
 
 if __name__ == "__main__":

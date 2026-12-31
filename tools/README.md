@@ -36,6 +36,7 @@ pip install -r requirements.txt
 | `python tools/a1_manager.py verify-card E:/` | 只读校验存储卡根目录的插件文件、AI 模型与禁用标记（加 `--require-models` 强制要求 19 模型） | 否 |
 | `python tools/a1_manager.py disable-card E:/` | 在卡根目录创建 0 字节 `A1PLUGIN.OFF`（临时停用整套插件） | 仅写卡 |
 | `python tools/a1_manager.py enable-card E:/` | 移除卡根目录的 `A1PLUGIN.OFF` / `PRECAP.OFF` | 仅写卡 |
+| `python tools/a1_manager.py probe-lens --label <名称>` | 只读采集机身内的镜头识别与启动状态（用于镜头/增距镜诊断），可用 `tools/decode_lens_probe.py` 离线对比多份采集 | 否 |
 | `python tools/a1_manager.py fetch-log` | 从相机 RAM 拉取并解码预拍与 V2 AI/RT 运行日志到 `sessions/` | 否 |
 | `python tools/a1_manager.py uninstall-loader` | **卸载 1/2**：先删 `/setting/mode`，再删 `/usr/tool/libefence.so` | **是 (还原)** |
 | `python tools/a1_manager.py restore-stage1` | **卸载 2/2**：按逆序还原 3 个 NOR 扇区回纯原厂 4.00 | **是 (还原)** |
@@ -48,7 +49,7 @@ pip install -r requirements.txt
 ## `tools/verify.py`（零依赖离线校验）
 
 ```bash
-# 校验仓库内全部 34 个文件（15 件预编译二进制/卡包 + 19 个核心 AI 模型）SHA-256
+# 校验仓库内全部 35 个文件（16 件预编译二进制/卡包 + 19 个核心 AI 模型）SHA-256
 python tools/verify.py manifest
 
 # 校验存储卡根目录（替换 E:/ 为实际盘符；加 --require-models 强制检查 19 模型）

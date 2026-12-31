@@ -167,7 +167,7 @@ V2.60 新增，位于扩展设置末行 **`组内循环回放`**（默认 `开`�
 ### 请按以下阶段一步一步带我操作（每做完一步停下来等我确认）
 - **阶段 0：拉取仓库与本地自检**
   1. 克隆或进入 `Sony-A1-Plugin` 目录，先通读 `README.md` 和 `docs/Install-Guide.md`。
-  2. 运行 `python -B tools/verify.py manifest` 确认全部 34 件文件（15 件底座/插件 + 19 个核心 AI 模型）哈希全部 `PASS`。
+  2. 运行 `python -B tools/verify.py manifest` 确认全部 35 件文件（16 件底座/插件/诊断 + 19 个核心 AI 模型）哈希全部 `PASS`。
   3. 检查 Python 3.9+ 及依赖（`pip install -r requirements.txt` 或直接用 `.\A1-Tool.bat`）。
 - **阶段 1：USB 驱动配置与只读体检**
   1. 指导我开机连 USB，运行 `python -B tools/a1_manager.py status`。
@@ -219,7 +219,7 @@ Sony-A1-Plugin/
 │   ├── A1PLUGIN.SHA             # SHA-256 校验文件（65 B, Unix LF）
 │   └── A1MODELS/                # 19 个核心轻量化 AI 模型（共 18.25 MiB）
 ├── firmware/                    # 机身安装/备份/卸载模块与完整 SHA-256 清单
-│   ├── manifest.json            # 全部 34 个文件（15 件二进制 + 19 个 AI 模型）的精确校验清单
+│   ├── manifest.json            # 全部 35 个文件（16 件二进制 + 19 个 AI 模型）的精确校验清单
 │   ├── stage1/                  # Stage 1 CP 底座刷入 / 还原 / 只读验证 / UIPC 验证模块
 │   ├── backup/                  # 只读 18 MiB CP NOR 备份模块
 │   ├── cardload/                # 卡端引导器 libefence.so 及安装 / 启用 / 卸载 / 状态模块

@@ -16,6 +16,7 @@ src/
 ├── nor-backup/                  # 可选只读 18 MiB OSPI NOR 备份工具
 │   ├── cp_nor_backup_preflight.c
 │   └── cp_nor_backup_launcher.c
+├── lens-probe/                  # 只读镜头/增距镜诊断模块（lens_probe_ro.c + build.py，零 CP 写入、零闪存写入）
 ├── cardload/                    # 第 2 层：单进程卡端自动加载器
 │   ├── a1_card_loader.c         # /usr/tool/libefence.so（零 libc + FIPS 180-4 SHA-256）
 │   └── a1_cardload_admin.c      # status / place / enable / uninstall 管理模块

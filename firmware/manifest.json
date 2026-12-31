@@ -97,6 +97,11 @@
       "size": 9536,
       "sha256": "c0c666bdc66a59a1ea08bce94b3516687aa4d29c1f3ca6a7ada93a20f8dfc4a1"
     },
+    "lens_probe_ro": {
+      "path": "firmware/diag/a1-lens-probe-ro.so",
+      "size": 5056,
+      "sha256": "13b0b8bb727f61c737aa633773ae66e19bbe1ccaef62c8326ee18e4cb6972e19"
+    },
     "card_plugin_so": {
       "path": "card-files/A1PLUGIN.SO",
       "size": 712712,

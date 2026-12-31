@@ -20,6 +20,7 @@ CLI Subcommands:
   verify-card        Verify A1PLUGIN.SO + A1PLUGIN.SHA (+ A1MODELS/) on a memory card
   disable-card       Create A1PLUGIN.OFF on a memory card (temporarily disables plugin)
   enable-card        Remove A1PLUGIN.OFF / PRECAP.OFF on a memory card
+  probe-lens         Read-only capture of the camera's lens state (for lens/teleconverter diagnosis)
   fetch-log          Download & decode runtime Pre-Capture & V2 AI/RT logs from camera RAM
   uninstall-loader   Uninstall Step 1: Remove /setting/mode + /usr/tool/libefence.so
   restore-stage1     Uninstall Step 2: Restore 3 OSPI NOR sectors back to pure stock 4.00
@@ -30,6 +31,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import sys
 import time
@@ -46,6 +48,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import a1_transport as transport
+import decode_lens_probe
 import decode_precap
 import verify as card_verify
 
@@ -88,6 +91,7 @@ PRECAP_LOG = b"../../tmp_wbshd/a1-cp-precap-log.bin"
 PRECAP_STATUS = b"../../tmp_wbshd/a1-cp-precap-status.bin"
 PRECAP_UNINSTALL = b"../../tmp_wbshd/a1-cp-precap-uninstall.bin"
 AI_STEP3_STATUS = b"../../tmp_wbshd/a1-p1-step3-status.bin"
+LENS_PROBE = b"../../tmp_wbshd/a1-lens-probe.bin"
 
 
 def sha256(raw: bytes) -> str:
@@ -714,6 +718,23 @@ def cmd_restore_stage1(auto_confirm: bool) -> int:
     return 0
 
 
+def cmd_probe_lens(label: str) -> int:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", label):
+        raise ValueError("--label may only contain letters, digits, '-' and '_' (up to 40 characters)")
+    probe_so = load_verified_artifact(load_manifest(), "lens_probe_ro")
+    with transport.live_camera() as cam:
+        cf = transport.CameraFiles(cam, readable={LENS_PROBE}, deletable={LENS_PROBE})
+        cf.preflight_ilce1_400()
+        raw = cf.run_module_once(probe_so, LENS_PROBE, delete_receipt_after=True)
+
+    out = make_session_dir(f"lens-{label}") / f"{label}.bin"
+    out.write_bytes(raw)
+    capture = decode_lens_probe.parse(raw)
+    print(f"\nLens probe [{label}] saved to: {out}")
+    print(decode_lens_probe.report(capture))
+    return 0 if capture["status"] == 0 else 1
+
+
 def cmd_cleanup() -> int:
     manifest = load_manifest()
     known_hashes = {meta["sha256"] for meta in manifest["artifacts"].values()}
@@ -724,6 +745,7 @@ def cmd_cleanup() -> int:
         CL_ADMIN_REPORT,
         NOR_BKP_PREFLIGHT,
         PRECAP_UNINSTALL,
+        LENS_PROBE,
     }
     with transport.live_camera() as cam:
         cf = transport.CameraFiles(cam, readable=deletable, deletable=deletable)
@@ -738,7 +760,7 @@ def cmd_cleanup() -> int:
             removed_lib = True
         removed_receipts = [
             p.decode("ascii", "replace")
-            for p in (STAGE1_VERIFY_RO, STAGE1_VERIFY_UIPC, CL_ADMIN_REPORT, NOR_BKP_PREFLIGHT)
+            for p in (STAGE1_VERIFY_RO, STAGE1_VERIFY_UIPC, CL_ADMIN_REPORT, NOR_BKP_PREFLIGHT, LENS_PROBE)
             if cf.delete_path(p)
         ]
     print(f"[OK] Cleanup done. staging_removed={removed_lib}, receipts_removed={removed_receipts}")
@@ -875,6 +897,9 @@ def build_parser() -> argparse.ArgumentParser:
         p = sub.add_parser(name, help=help_txt)
         p.add_argument("drive", help="Card drive letter or mount path (e.g. E: or /Volumes/UNTITLED)")
 
+    p_pl = sub.add_parser("probe-lens", help="Read-only capture of the camera's lens state (makes no flash changes)")
+    p_pl.add_argument("--label", required=True, help="Name for this capture, e.g. A-sony or D-sigma-tc14")
+
     sub.add_parser("fetch-log", help="Download & decode runtime logs from camera RAM")
     sub.add_parser("cleanup", help="Exact-hash cleanup of temporary RAM staging files")
     return ap
@@ -912,6 +937,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_toggle_card_off(args.drive, disable=True)
         if args.cmd == "enable-card":
             return cmd_toggle_card_off(args.drive, disable=False)
+        if args.cmd == "probe-lens":
+            return cmd_probe_lens(args.label)
         if args.cmd == "fetch-log":
             return cmd_fetch_log()
         if args.cmd == "uninstall-loader":
