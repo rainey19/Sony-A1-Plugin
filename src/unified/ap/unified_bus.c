@@ -1392,7 +1392,7 @@ static volatile u32 g_nr_snap_row_en = 0x3Fu;
 static volatile u64 g_nr_snap_opt_en = 0x007FFFFFu;
 static const    u32 g_nr_speed_vals[2] = { 0u, 2u }; /* 0=标准(192), 1=高精度(256); 极速(1) removed */
 static const    u32 g_nr_row_key[NR_ROWS] = {
-    V2_DURATION, V2_AI, V2_SUBJECT, V2_SPEED, V2_RT, V2_FTDMF, EXT_TRIGGER, EXT_R21, EXT_MIN, EXT_CLICK, EXT_LOOP, EXT_TIMER, EXT_SEC
+    V2_DURATION, V2_AI, V2_SUBJECT, V2_SPEED, V2_RT, V2_FTDMF, EXT_TRIGGER, EXT_R21, EXT_MIN, EXT_CLICK, EXT_LOOP, EXT_TIMER, EXT_SEC, EXT_TC
 };
 #include "preferences.inc"
 static volatile u32 g_nr_ui_lock     = 0u;
@@ -1419,7 +1419,7 @@ static void nr_v2_refresh_snapshot(void) {
     u32 rmask  = 1u | (has_ai << 1) | (ai_on ? 0x1Cu : 0u) | (1u << 5);
     REL(g_nr_snap_idx[7],burst_choice);
     for(u32 r=8;r<NR_ROWS;r++)REL(g_nr_snap_idx[r],settings_get(g_nr_row_key[r]));
-    rmask|=127u<<6;
+    rmask|=255u<<6;
     REL(g_nr_snap_row_en, rmask);
 
     u64 omask = 0u;
@@ -1489,7 +1489,7 @@ static const A1NativeMenuOps g_v2_nr_ops = {
 };
 
 static void nr_v2_reset(void) {
-    memset(&pref,0,sizeof pref);ext_trigger=2;burst_choice=1u;a1_bulb_choice=900;a1_timer_on=a1_sound_choice=0;__atomic_store_n(&a1_loop_choice,1,__ATOMIC_RELEASE);
+    memset(&pref,0,sizeof pref);ext_trigger=2;burst_choice=1u;tc_choice=0;a1_bulb_choice=900;a1_timer_on=a1_sound_choice=0;__atomic_store_n(&a1_loop_choice,1,__ATOMIC_RELEASE);
     REL(g_nr_owner_alive, 0u);
     REL(g_nr_cmd_seq, 0u);
     REL(g_nr_ack_seq, 0u);

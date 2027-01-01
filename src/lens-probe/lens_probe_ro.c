@@ -59,6 +59,12 @@ static const struct { u32 va, len; } k_regions[] = {
     { 0x0148700Cu, 160u }, /* lens startup state machine */
     { 0x0156E940u,  80u }, /* +32: lens error byte */
     { 0x010BC9E4u,  16u }, /* body-side version pair compared with record +444/+445 */
+    { 0x0123CF98u, 100u }, /* one byte per message number: nonzero if the CP may send it */
+    { 0x0011C000u, 4096u }, /* counts kept by lens-tc's recorder; all zero without it */
+    { 0x003AE68Cu,   4u }, /* the four code words lens-tc can change */
+    { 0x009894E4u,   4u },
+    { 0x00941B68u,   4u },
+    { 0x0098AB64u,   4u },
 };
 #define REGIONS (sizeof(k_regions) / sizeof(k_regions[0]))
 
@@ -77,7 +83,7 @@ typedef u64  (*dmm_alloc_fn)(u32 size, u32 *out_handle);
 typedef void (*dmm_free_fn)(u32 handle);
 typedef u32  (*sen_dma_fn)(u32 dir, u64 cp_addr, u64 ap_phys, u32 size);
 
-static u8  g_out[16384];
+static u8  g_out[65536];
 static u32 g_len;
 static u8  g_page[4096] __attribute__((aligned(64)));
 
@@ -186,6 +192,7 @@ static void put_sample(void) {
         for (u32 i = 0; i < k_regions[r].len; ++i) put_u8(ok ? g_page[i] : 0u);
     }
     g_out[mask_at] = (u8)mask;
+    g_out[mask_at + 1u] = (u8)(mask >> 8);
 }
 
 static void write_receipt(void) {

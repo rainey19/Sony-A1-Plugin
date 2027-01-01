@@ -30,6 +30,7 @@ CP_AI_DIR = UNIFIED_DIR / "cp_ai_p1"
 CP_H10_DIR = UNIFIED_DIR / "cp_h10"
 CP_FL23_DIR = UNIFIED_DIR / "cp_fl23"
 CP_R21_DIR = UNIFIED_DIR / "cp_r21"
+CP_LENS_TC_DIR = UNIFIED_DIR / "cp_lens_tc"
 
 # Verified ILCE-1 (Gen-1) Official Firmware 4.00 CP Virtual Addresses & Constants
 PRECAP_CODE_VA = 0x0010A000
@@ -637,7 +638,7 @@ def build_libdl_stub(zig: Path, out: Path, cache: Path) -> Path:
     return stub_so
 
 
-def build_ap_plugin(zig: Path, out: Path, cache: Path) -> Path:
+def build_ap_plugin(zig: Path, out: Path, cache: Path, lens_live_log: bool = False) -> Path:
     target = ["-target", "aarch64-linux-gnu.2.25", "-mcpu=cortex_a35", "-mno-outline-atomics"]
     common = [
         "-fPIC", "-ffreestanding", "-fno-builtin", "-fno-strict-aliasing",
@@ -653,6 +654,7 @@ def build_ap_plugin(zig: Path, out: Path, cache: Path) -> Path:
         "-I", str(CP_PRECAP_DIR),
         "-I", str(CP_FL23_DIR),
         "-I", str(CP_R21_DIR),
+        "-I", str(CP_LENS_TC_DIR),
     ]
 
     # 1. Compile core AP + AI detector objects
@@ -674,6 +676,8 @@ def build_ap_plugin(zig: Path, out: Path, cache: Path) -> Path:
     ]
     objs: dict[str, Path] = {}
     for stem, src, extra in ap_units:
+        if lens_live_log and stem in ("unified_precap", "unified_fl23"):
+            extra = [*extra, "-DLENS_LIVE_LOG"]
         obj = out / f"{stem}.o"
         run_zig(zig, ["cc", *target, *common, *extra, *incs, "-c", str(src), "-o", str(obj)], cache)
         objs[stem] = obj
@@ -730,6 +734,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Build Sony-A1-Plugin V2.60 (A1PLUGIN.SO) from source")
     ap.add_argument("--zig", help="Path to zig binary (default: auto-detect from PATH or ZIG env)")
     ap.add_argument("--out", default=str(UNIFIED_DIR / "build"), help="Output directory (default: src/unified/build)")
+    ap.add_argument("--lens-live-log", action="store_true",
+                    help="Diagnostic build: also save live lens data after each shutter press")
     args = ap.parse_args()
 
     zig = find_zig(args.zig)
@@ -760,7 +766,7 @@ def main() -> int:
     print(f"      {blobs_h.name} : {blobs_h.stat().st_size:,} B")
 
     print("[6/6] Compiling & linking AArch64 A1PLUGIN.SO...")
-    out_so = build_ap_plugin(zig, out, cache)
+    out_so = build_ap_plugin(zig, out, cache, args.lens_live_log)
     audit = audit_elf64_so(out_so)
     sha_line = f"{audit['sha256']}\n"
     out_sha = out / "A1PLUGIN.SHA"

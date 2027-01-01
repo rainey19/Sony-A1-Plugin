@@ -17,6 +17,7 @@ src/
 │   ├── cp_nor_backup_preflight.c
 │   └── cp_nor_backup_launcher.c
 ├── lens-probe/                  # 只读镜头/增距镜诊断模块（lens_probe_ro.c + build.py，零 CP 写入、零闪存写入）
+├── lens-tc/                     # SEL14TC + 第三方镜头测试模块（lens_tc_test.c + recorder.S + build.py，仅改写 RAM，需 Stage 1，零闪存写入）
 ├── cardload/                    # 第 2 层：单进程卡端自动加载器
 │   ├── a1_card_loader.c         # /usr/tool/libefence.so（零 libc + FIPS 180-4 SHA-256）
 │   └── a1_cardload_admin.c      # status / place / enable / uninstall 管理模块
@@ -34,6 +35,7 @@ src/
 │   ├── cp_ai_p1/                # CP Page 1 (0x0010B000)：AI 候选注入与实时跟踪联动引擎
 │   ├── cp_h10/                  # CP Page 2 (0x00113000)：H10 重锚 + 全时 DMF + AF-ON/自拍桩（focus.S）
 │   ├── cp_fl23/                 # CP Page 3 (0x00114000)：原生 FL2 / FL3 创意外观引擎、AP 视图与图标/色彩表
+│   ├── cp_lens_tc/              # SEL14TC + 第三方镜头支持（lens_tc.h，默认关闭，仅改写 RAM；见 docs/en/Lens-Protocol.md）
 │   └── cp_r21/                  # CP Page 4 (0x00118000)：R21 副厂全格式连拍解锁引擎（@bblabu123：plan.c / r12.ld / r30.h）
 └── hud-preview/                 # 早期 V1.69 离线 HUD 示意图生成器参考源码（电脑端）
     ├── precap_display.h         # 摘自 ap_precap_live.c 的 HUD 字形与布局逻辑

@@ -38,6 +38,19 @@ REGION_NAMES = {
     0x0148700C: "startup",
     0x0156E940: "status",
     0x010BC9E4: "body_version",
+    0x0123CF98: "allowed",
+    0x0011C000: "recorder",
+    0x003AE68C: "code_accept",
+    0x009894E4: "code_messages",
+    0x00941B68: "code_rec_rx",
+    0x0098AB64: "code_rec_tx",
+}
+# Stock contents of the code words that src/lens-tc/lens_tc_test.c can change.
+STOCK_CODE = {
+    "code_accept": bytes.fromhex("40f0f681"),
+    "code_messages": bytes.fromhex("40780842"),
+    "code_rec_rx": bytes.fromhex("48f2d403"),
+    "code_rec_tx": bytes.fromhex("481ec0b2"),
 }
 
 
@@ -111,10 +124,35 @@ def checks(regions: dict) -> dict[str, bool] | None:
     return {
         "R1 lens type is not 1 or 2 (LENS UNKNOWN)": f["lens_type"] not in (1, 2),
         "R2 lens reports a firmware error (LENS FIRMERR)": f["firmware_error"] != 0,
-        "R3 message 0x4E bit 0 is set": bool(f["msg4e_flags"] & 1),
+        # Record bytes outlive a lens change, so message 0x4E only counts if this lens advertises it.
+        # Message 1 lists supported messages: bit (n - 1) of the bytes from +1 stands for message n.
+        "R3 message 0x4E bit 0 is set": bool(record[10] & 0x20 and f["msg4e_flags"] & 1),
         # The CP compares each byte separately rather than as one version number.
         "R4 message 0x4C version is above the body's": body[0] < record[444] or body[1] < record[445],
     }
+
+
+def loaded_patches(regions: dict) -> list[str] | None:
+    """lens-tc changes present in CP memory, or None if the capture did not read them."""
+    if any(regions.get(name) is None for name in STOCK_CODE):
+        return None
+    return [name.removeprefix("code_") for name, stock in STOCK_CODE.items() if regions[name] != stock]
+
+
+def messages(regions: dict) -> list[tuple[int, bool, int, int, bytes, bytes]]:
+    """(message, allowed, times sent, times received, start of last sent, start of last received).
+
+    The counts come from src/lens-tc/recorder.S and stay zero unless it is installed.
+    """
+    allowed, rec = regions.get("allowed"), regions.get("recorder")
+    if allowed is None or rec is None:
+        return []
+    sent, received = struct.unpack_from("<128I", rec, 0), struct.unpack_from("<128I", rec, 0x200)
+    return [
+        (n, n < 100 and allowed[n] != 0, sent[n], received[n], rec[0xC00 + n * 8 :][:8], rec[0x400 + n * 16 :][:16])
+        for n in range(128)
+        if (n < 100 and allowed[n]) or sent[n] or received[n]
+    ]
 
 
 def stable_bytes(capture: dict, name: str) -> dict[int, int]:
@@ -153,6 +191,17 @@ def report(capture: dict) -> str:
     for name in per_sample[0]:
         seen = list(dict.fromkeys(_show(name, f[name]) for f in per_sample))
         lines.append(f"  {name:<15} {' -> '.join(seen)}")
+    patches = loaded_patches(capture["samples"][-1]["regions"])
+    if patches is not None:
+        lines.append("  lens-tc patches loaded now: " + (", ".join(patches) or "none (stock code)"))
+    table = messages(capture["samples"][-1]["regions"])
+    if table:
+        lines.append("  allowed messages: " + " ".join(f"{m[0]:02x}" for m in table if m[1]))
+    if any(m[2] or m[3] for m in table):
+        lines.append("  recorded since the recorder was installed (data may run into the next message):")
+        lines.append("    msg allowed     sent received  last sent                last received")
+        for n, ok, sent, received, tx, rx in table:
+            lines.append(f"    {n:02x}  {'yes' if ok else 'NO ':<7} {sent:>8} {received:>8}  {tx.hex(' ')}  {rx.hex(' ')}")
     results = [checks(s["regions"]) for s in capture["samples"]]
     if any(r is None for r in results):
         lines.append("  No usable lens record in at least one sample; the checks were not evaluated.")
@@ -176,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"== {path}\n{report(capture)}\n")
     if len(captures) > 1:
         print("Bytes that are steady within each capture but differ between them, in the order given:")
-        for name in REGION_NAMES.values():
+        for name in ("record", "pointer", "class", "startup", "status", "body_version", "allowed"):
             for off, values in differences(captures, name):
                 print(f"  {name:<12} +{off:<4} {'  '.join(f'{v:02x}' for v in values)}")
     return 0

@@ -175,7 +175,7 @@ Act as my step-by-step guided installer and strictly follow these safety rules:
 4. **Fail-Closed Diagnostics**: If any command fails, reports an unexpected verdict, or the camera access LED stays solid ON, STOP immediately, preserve the logs in `sessions/`, and diagnose instead of retrying blindly.
 
 ### Step-by-Step Workflow (pause after each stage for my confirmation)
-1. **Stage 0 — Setup & Offline Check**: Clone/open `Sony-A1-Plugin`, read `README_EN.md` and `docs/en/Install-Guide.md`, run `python -B tools/verify.py manifest` (confirm 35/35 PASS: 16 artifacts + 19 AI models), and install `requirements.txt` (or use `A1-Tool.bat` on Windows).
+1. **Stage 0 — Setup & Offline Check**: Clone/open `Sony-A1-Plugin`, read `README_EN.md` and `docs/en/Install-Guide.md`, run `python -B tools/verify.py manifest` (confirm 41/41 PASS: 22 artifacts + 19 AI models), and install `requirements.txt` (or use `A1-Tool.bat` on Windows).
 2. **Stage 1 — USB Driver & Read-Only Status**: Guide me through running `python -B tools/a1_manager.py status` and Zadig WinUSB setup if on Windows until `status` reports `Sony ILCE-1 (Gen-1) Official Firmware 4.00` and `STOCK` for Stage 1 and Card Auto-Loader.
 3. **Stage 2 (Optional, Recommended) — Read-Only 18 MiB NOR Backup**: Offer `backup-nor` → wait ~35s → cold boot → `fetch-nor-backup`.
 4. **Stage 3 — Stage 1 CP Base (3 OSPI NOR Sectors)**: Confirm single card / empty slots, run `install-stage1` after confirmation, wait for LED BLINK → OFF + 3s, cold boot, then `verify-stage1` until `PASS`.

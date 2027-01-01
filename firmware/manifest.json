@@ -99,8 +99,38 @@
     },
     "lens_probe_ro": {
       "path": "firmware/diag/a1-lens-probe-ro.so",
-      "size": 5056,
-      "sha256": "13b0b8bb727f61c737aa633773ae66e19bbe1ccaef62c8326ee18e4cb6972e19"
+      "size": 5120,
+      "sha256": "134a9320b6d2456ac9819832e51e97e678a7ebf99fc0a053bef9f2c922301cc2"
+    },
+    "lens_tc_status": {
+      "path": "firmware/diag/a1-lens-tc-status.so",
+      "size": 6472,
+      "sha256": "282ebab63efd506a3b52b22a8a98337dece0e5268e29e917433f4510a611bc62"
+    },
+    "lens_tc_apply": {
+      "path": "firmware/diag/a1-lens-tc-apply.so",
+      "size": 7816,
+      "sha256": "42fef39fb07e6d8b7ad77d9473be2794720832332aab0fd6fd5bbbf9696fa031"
+    },
+    "lens_tc_af": {
+      "path": "firmware/diag/a1-lens-tc-af.so",
+      "size": 8392,
+      "sha256": "68cc6207303eb42abf6e852514baa0a6858d7b2bbb5d911d6bf3061ba907cc70"
+    },
+    "lens_tc_af_full": {
+      "path": "firmware/diag/a1-lens-tc-af-full.so",
+      "size": 8392,
+      "sha256": "37102911052ed0598a6c315596c4ff5ef691d26f6c117a9ce1aa406fee4b2bfc"
+    },
+    "lens_tc_remove": {
+      "path": "firmware/diag/a1-lens-tc-remove.so",
+      "size": 7816,
+      "sha256": "403c948e28ded47e4735e8ccadf5431b726ba37329aae900c9fe3efcf65d4bec"
+    },
+    "lens_tc_record": {
+      "path": "firmware/diag/a1-lens-tc-record.so",
+      "size": 9032,
+      "sha256": "47503cc471e997ba71589abb399eb57e9ba02b1f3b52ceba4f31883de8011b25"
     },
     "card_plugin_so": {
       "path": "card-files/A1PLUGIN.SO",

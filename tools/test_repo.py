@@ -35,7 +35,7 @@ import verify
 class RepoIntegrityTests(unittest.TestCase):
     def test_01_manifest_all_artifacts_match(self):
         count = verify.check_manifest()
-        self.assertEqual(count, 35)
+        self.assertEqual(count, 41)
 
     def test_02_card_files_and_release_zip(self):
         verify.check_card(ROOT / "card-files", require_models=True)
@@ -298,6 +298,7 @@ class RepoIntegrityTests(unittest.TestCase):
             ["disable-card", "E:"],
             ["enable-card", "E:"],
             ["probe-lens", "--label", "A-sony"],
+            ["lens-tc-test", "status"],
             ["fetch-log"],
             ["uninstall-loader", "--yes-i-accept-flash-risk"],
             ["restore-stage1", "--yes-i-accept-flash-risk"],
@@ -504,9 +505,11 @@ class NorBackupTests(unittest.TestCase):
 
 
 class LensProbeTests(unittest.TestCase):
-    REGIONS = ((0x01AD5C70, 640), (0x01486C20, 32), (0x01486A00, 64), (0x0148700C, 160), (0x0156E940, 80), (0x010BC9E4, 16))
+    REGIONS = ((0x01AD5C70, 640), (0x01486C20, 32), (0x01486A00, 64), (0x0148700C, 160), (0x0156E940, 80), (0x010BC9E4, 16),
+               (0x0123CF98, 100), (0x0011C000, 4096),
+               (0x003AE68C, 4), (0x009894E4, 4), (0x00941B68, 4), (0x0098AB64, 4))
 
-    def capture(self, edits=None, *, status=0, samples=2, ok_mask=0x3F, counter=False):
+    def capture(self, edits=None, *, status=0, samples=2, ok_mask=0xFFF, counter=False):
         """Synthetic accepted type-1 lens; edits maps (region index, offset) to a byte value."""
         data = [bytearray(length) for _va, length in self.REGIONS]
         data[0][34], data[0][36:38], data[0][43:45] = 1, b"\x20\x01", b"\x34\x12"
@@ -514,6 +517,7 @@ class LensProbeTests(unittest.TestCase):
         data[1][12:16] = struct.pack("<I", 0x01AD5C70)
         data[2][32] = 4
         data[5][0:2] = b"\xff\xff"
+        data[8:12] = map(bytearray, decode_lens_probe.STOCK_CODE.values())
         for (region, off), value in (edits or {}).items():
             data[region][off] = value
         out = struct.pack("<8s4I", b"A1LENSP1", 1, status, len(self.REGIONS), samples)
@@ -536,12 +540,31 @@ class LensProbeTests(unittest.TestCase):
         self.assertEqual(self.matches({(0, 34): 2}), [])
         self.assertEqual(self.matches({(0, 34): 3}), ["R1"])
         self.assertEqual(self.matches({(0, 38): 1}), ["R2"])
-        self.assertEqual(self.matches({(0, 452): 1}), ["R3"])
+        self.assertEqual(self.matches({(0, 452): 1, (0, 10): 0x20}), ["R3"])
+        self.assertEqual(self.matches({(0, 452): 1}), [])  # left over from an earlier lens
         self.assertEqual(self.matches({(0, 445): 5, (5, 1): 4}), ["R4"])
+
+    def test_loaded_patches(self):
+        for edits, text in (({}, "none (stock code)"), ({(8, 0): 0xAF, (11, 3): 0xF2}, "accept, rec_tx")):
+            self.assertIn(f"patches loaded now: {text}\n", decode_lens_probe.report(decode_lens_probe.parse(self.capture(edits))))
+        old = decode_lens_probe.parse(self.capture(ok_mask=0xFF))["samples"][0]["regions"]
+        self.assertIsNone(decode_lens_probe.loaded_patches(old))
+
+    def test_recorded_messages(self):
+        self.assertNotIn("recorded since", decode_lens_probe.report(decode_lens_probe.parse(self.capture({(6, 5): 1}))))
+        cap = decode_lens_probe.parse(self.capture({
+            (6, 0x3C): 1, (7, 4 * 0x3C): 7, (7, 0xC00 + 8 * 0x3C): 0x3C,  # allowed and sent, no reply
+            (7, 0x200 + 4 * 5 + 1): 1, (7, 0x400 + 16 * 5 + 15): 9,  # received although not allowed
+        }))
+        self.assertEqual(decode_lens_probe.messages(cap["samples"][0]["regions"]), [
+            (5, False, 0, 256, bytes(8), bytes(15) + b"\x09"),
+            (0x3C, True, 7, 0, b"\x3c" + bytes(7), bytes(16)),
+        ])
+        self.assertIn("recorded since", decode_lens_probe.report(cap))
 
     def test_unusable_records_are_not_evaluated(self):
         empty = {(0, off): 0 for off in (34, 36, 37, 43, 44)}
-        for raw in (self.capture(empty), self.capture({(1, 12): 0}), self.capture(ok_mask=0x3E)):
+        for raw in (self.capture(empty), self.capture({(1, 12): 0}), self.capture(ok_mask=0xFFE)):
             cap = decode_lens_probe.parse(raw)
             self.assertIsNone(decode_lens_probe.checks(cap["samples"][0]["regions"]))
             self.assertIn("checks were not evaluated", decode_lens_probe.report(cap))
@@ -582,6 +605,137 @@ class LensProbeTests(unittest.TestCase):
                 a1_manager.cmd_probe_lens("../escape")
         camera.preflight_ilce1_400.assert_called_once()
 
+
+class LensTcTests(unittest.TestCase):
+    def run_action(self, action, receipt):
+        camera = mock.Mock()
+        camera.run_module_once.return_value = receipt
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(
+            a1_manager, "SESSIONS_DIR", Path(td)
+        ), mock.patch.object(a1_transport, "live_camera", return_value=contextlib.nullcontext()), mock.patch.object(
+            a1_transport, "CameraFiles", return_value=camera
+        ), contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = a1_manager.cmd_lens_tc_test(action)
+            self.assertEqual([p.read_bytes() for p in Path(td).rglob("receipt.txt")], [receipt])
+        camera.preflight_ilce1_400.assert_called_once()
+        return rc, out.getvalue(), camera.run_module_once.call_args.args[0]
+
+    def test_each_action_runs_its_own_module(self):
+        manifest = a1_manager.load_manifest()
+        for action in a1_manager.LENS_TC_ACTIONS:
+            _rc, _out, module = self.run_action(action, b"tc_mode=STOCK\nSTATUS=OK\n")
+            self.assertEqual(a1_manager.sha256(module), manifest["artifacts"][f"lens_tc_{action.replace('-', '_')}"]["sha256"])
+        with self.assertRaises(ValueError):
+            a1_manager.cmd_lens_tc_test("other")
+
+    def test_result_follows_receipt(self):
+        rc, out, _ = self.run_action("apply", b"tc_mode=ACCEPT\nSTATUS=OK\n")
+        self.assertEqual(rc, 0)
+        self.assertIn("in RAM only", out)
+        rc, out, _ = self.run_action("remove", b"tc_mode=STOCK\nSTATUS=OK\n")
+        self.assertEqual(rc, 0)
+        self.assertIn("handling is stock", out)
+        for receipt in (b"STATUS=ERR_NO_ACK\n", b"tc_mode=AF\n", b"tc_mode=UNKNOWN\nSTATUS=OK\n", b""):
+            rc, out, _ = self.run_action("apply", receipt)
+            self.assertEqual(rc, 1)
+            self.assertNotIn("[OK]", out)
+
+
+class LensTcPluginTests(unittest.TestCase):
+    """Source checks for the plugin's third-party lens + SEL14TC support."""
+
+    UNIFIED = ROOT / "src" / "unified"
+
+    def test_same_code_changes_as_tested_module(self):
+        plugin = (self.UNIFIED / "cp_lens_tc" / "lens_tc.h").read_text(encoding="utf-8")
+        module = (ROOT / "src" / "lens-tc" / "lens_tc_test.c").read_text(encoding="utf-8")
+        sites = re.findall(r"^#define TC_(?:ACCEPT|MSG)_\w+\s+0x([0-9A-F]+)", plugin, re.M)
+        self.assertEqual(len(sites), 10)
+        for value in sites:
+            self.assertIn(value, module)
+
+        def routine(text, name):
+            body = text[text.index(name):].split("{", 1)[1].split("};", 1)[0]
+            body = re.sub(r"/\*.*?\*/", "", body, flags=re.S).replace("LENS_TC_ACTION == ACT_AF ? 0x0e : 0x5e", "0x5e")
+            return [int(x, 16) for x in re.findall(r"0x[0-9a-f]+", body)]
+
+        self.assertEqual(len(routine(plugin, "k_tc_cave[40]")), 40)
+        self.assertEqual(routine(plugin, "k_tc_cave[40]"), routine(module, "k_cave[CAVE_LEN]"))
+
+    def test_exif_tables_step_one_stop(self):
+        import math
+        import re
+        text = (ROOT / "src/unified/cp_lens_tc/lens_exif.h").read_text(encoding="utf-8")
+        tables = {}
+        for name in ("third", "half", "av"):
+            body = re.search(r"k_tx_%s\[\] = \{([^}]*)\}" % name, text).group(1)
+            tables[name] = [int(v) for v in body.replace(",", " ").split()]
+        for name, step in (("third", 3), ("half", 2)):
+            marks = tables[name]
+            self.assertEqual(marks, sorted(set(marks)))
+            for low, high in zip(marks, marks[step:]):
+                self.assertLess(abs(2 * math.log2(high / low) - 1), 0.2, (name, low, high))
+        self.assertEqual(len(tables["av"]), len(tables["third"]))
+        for mark, av in zip(tables["third"], tables["av"]):
+            self.assertLessEqual(abs(2 * math.log2(mark / 10) * 256 - av), 1.01)
+
+    def test_drawn_aperture_matches_exif_tables(self):
+        folder = self.UNIFIED / "cp_lens_tc"
+        plugin = (folder / "lens_tc.h").read_text(encoding="utf-8")
+        exif = (folder / "lens_exif.h").read_text(encoding="utf-8")
+        body = re.sub(r"/\*.*?\*/", "", plugin.split("k_tc_draw[120] = {", 1)[1].split("};", 1)[0], flags=re.S)
+        code = [int(x, 16) for x in re.findall(r"0x[0-9a-f]{2}", body)]
+        self.assertEqual((len(code), code[-1]), (120, 0))
+        third = [(v - 140) * 10 if v > 150 else v for v in code[76:110]]  # F x 10
+        half = [(v - 140) * 10 if v > 150 else v for v in code[110:-1]]
+        tables = {n: [int(v) for v in re.search(r"k_tx_%s\[\] = \{([^}]*)\}" % n, exif).group(1).split(",")]
+                  for n in ("third", "half")}
+        self.assertEqual(third, tables["third"][tables["third"].index(20):])
+        for now, then in zip(half, half[1:]):
+            self.assertEqual(then, tables["half"][tables["half"].index(now) + 2])
+        # The routine ends where the CP page does, and the branch leads to it.
+        cave = int(re.search(r"TC_CAVE_VA\s+0x(\w+)u", plugin).group(1), 16)
+        self.assertEqual((cave + 40 + 120) & 0xFFF, 0)
+        word = int(re.search(r"TC_DRAW_PATCH\s+0x(\w+)u", plugin).group(1), 16)
+        sys.path.insert(0, str(self.UNIFIED))
+        from build import encode_thumb_branch
+        self.assertEqual(word, encode_thumb_branch(0x001561D8, cave + 40, True))
+
+    def test_lens_snapshots_keep_unchanged_lines(self):
+        import struct
+        import decode_lens_live as live
+        def snap(entry, lines):
+            head = b"SNAP" + struct.pack("<IIIQ", entry, 0, len(lines), entry * 10**9) + bytes(8)
+            return head + b"".join(struct.pack("<I", va) + body for va, body in lines)
+        first = struct.pack("<H", 3000).ljust(64, b"\0")
+        data = live.MAGIC + snap(1, [(0x1000, first), (0x1040, bytes(64))]) + snap(2, [(0x1040, first)])
+        memory = {entry: lines for entry, _, _, lines in live.snapshots(data)}
+        self.assertEqual(live.count(data), 2)
+        self.assertEqual(live.find(memory, {1: 3000, 2: 3000}, 2), [0x1000])
+        self.assertEqual(live.find(memory, {1: 0, 2: 3000}, 2), [0x1040])
+        self.assertEqual(live.count(data[:-1]), 0)
+
+    def test_in_place_list_range_covers_every_added_message(self):
+        plugin = (self.UNIFIED / "cp_lens_tc" / "lens_tc.h").read_text(encoding="utf-8")
+        body = plugin.split("k_tc_cave[40]", 1)[1].split("};", 1)[0]
+        cave = [int(x, 16) for x in re.findall(r"0x([0-9a-f]{2})\b", re.sub(r"/\*.*?\*/", "", body, flags=re.S))]
+        added = [n for n in range(1, 65) if cave[24 + (n - 1) // 8] >> ((n - 1) & 7) & 1]
+        first, last = re.search(r"FIRST = (0x\w+), LAST = (0x\w+)", plugin).groups()
+        self.assertEqual((min(added), max(added), len(added)), (int(first, 16), int(last, 16), 16))
+
+    def test_menu_totals_agree(self):
+        """The FL2/FL3 menu refuses to install unless it finds exactly these dictionary totals."""
+        menu = (self.UNIFIED / "ap" / "native_menu_bridge.h").read_text(encoding="utf-8")
+        rows = int(re.search(r"NR_ROWS\s+= (\d+)", menu).group(1))
+        choices = int(re.search(r"NR_CHOICES\s+= (\d+)", menu).group(1))
+        ap = (self.UNIFIED / "ap" / "unified_fl23.c").read_text(encoding="utf-8")
+        view = (self.UNIFIED / "cp_fl23" / "fl_view.c").read_text(encoding="utf-8")
+        self.assertIn(f"m_set->count != {1338 + rows}u || m_opt->count != {5140 + choices}u", ap)
+        self.assertIn(f"m->settings!={1338 + rows}||m->options!={5140 + choices}||m->parents!={5140 + choices}", view)
+
+    def test_off_by_default(self):
+        settings = (self.UNIFIED / "ap" / "settings_impl.h").read_text(encoding="utf-8")
+        self.assertRegex(settings, r"static u32 tc_choice;")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

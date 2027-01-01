@@ -21,6 +21,7 @@ CLI Subcommands:
   disable-card       Create A1PLUGIN.OFF on a memory card (temporarily disables plugin)
   enable-card        Remove A1PLUGIN.OFF / PRECAP.OFF on a memory card
   probe-lens         Read-only capture of the camera's lens state (for lens/teleconverter diagnosis)
+  lens-tc-test       RAM-only test: let the camera accept a third-party lens behind a SEL14TC
   fetch-log          Download & decode runtime Pre-Capture & V2 AI/RT logs from camera RAM
   uninstall-loader   Uninstall Step 1: Remove /setting/mode + /usr/tool/libefence.so
   restore-stage1     Uninstall Step 2: Restore 3 OSPI NOR sectors back to pure stock 4.00
@@ -48,6 +49,7 @@ if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
 import a1_transport as transport
+import decode_lens_live
 import decode_lens_probe
 import decode_precap
 import verify as card_verify
@@ -91,7 +93,11 @@ PRECAP_LOG = b"../../tmp_wbshd/a1-cp-precap-log.bin"
 PRECAP_STATUS = b"../../tmp_wbshd/a1-cp-precap-status.bin"
 PRECAP_UNINSTALL = b"../../tmp_wbshd/a1-cp-precap-uninstall.bin"
 AI_STEP3_STATUS = b"../../tmp_wbshd/a1-p1-step3-status.bin"
+LENS_SNAPS = [b"../../tmp_wbshd/a1-lens-snap%d.bin" % i for i in range(10)]
+LENS_LIVE = b"../../tmp_wbshd/a1-lens-live.txt"  # both only written by build.py --lens-live-log builds
 LENS_PROBE = b"../../tmp_wbshd/a1-lens-probe.bin"
+LENS_TC_ACTIONS = ("status", "apply", "af", "af-full", "remove", "record")
+LENS_TC = b"../../tmp_wbshd/a1-lens-tc.bin"
 
 
 def sha256(raw: bytes) -> str:
@@ -612,19 +618,36 @@ def cmd_toggle_card_off(drive_str: str, disable: bool) -> int:
 
 def cmd_fetch_log() -> int:
     sdir = make_session_dir("fetch-log")
-    readable = {PRECAP_LOG, PRECAP_STATUS, CL_CARD_LOG, AI_STEP3_STATUS}
+    readable = {PRECAP_LOG, PRECAP_STATUS, CL_CARD_LOG, AI_STEP3_STATUS, LENS_LIVE, *LENS_SNAPS}
     with transport.live_camera() as cam:
         cf = transport.CameraFiles(cam, readable=readable, deletable=set())
         cf.preflight_ilce1_400()
         card_log = cf.read(CL_CARD_LOG)
+        lens_live = cf.read(LENS_LIVE)
         ap_log = cf.read(PRECAP_LOG)
         cp_stat = cf.read(PRECAP_STATUS)
         ai_stat = cf.read(AI_STEP3_STATUS)
+        lens_snap = b""
+        try:
+            for path in LENS_SNAPS if lens_live is not None else ():
+                part = cf.read(path)
+                if part is None:
+                    break
+                lens_snap += part
+        except Exception as exc:  # keep the logs already read
+            print(f"[WARN] Lens snapshots incomplete: {exc}", file=sys.stderr)
 
     if card_log is not None:
         (sdir / "a1cardload.log").write_bytes(card_log)
         print("---- /tmp_wbshd/a1cardload.log ----")
         print(card_log.decode("utf-8", errors="replace").strip())
+
+    if lens_live is not None:
+        (sdir / "A1LENSLV.TXT").write_bytes(lens_live)
+        print(f"\n[OK] Saved live lens log ({len(lens_live):,} B, {lens_live.count(b'entry=')} entries) -> {sdir / 'A1LENSLV.TXT'}")
+    if lens_snap:
+        (sdir / "a1-lens-snap.bin").write_bytes(lens_snap)
+        print(f"[OK] Saved lens snapshots ({len(lens_snap):,} B, {decode_lens_live.count(lens_snap)} snapshots) -> {sdir / 'a1-lens-snap.bin'}")
 
     if ap_log is not None:
         (sdir / "a1-cp-precap-log.bin").write_bytes(ap_log)
@@ -735,6 +758,36 @@ def cmd_probe_lens(label: str) -> int:
     return 0 if capture["status"] == 0 else 1
 
 
+LENS_TC_MODES = {
+    "STOCK": "The teleconverter handling is stock.",
+    "ACCEPT": "SEL14TC with a third-party lens is accepted (no autofocus messages).",
+    "AF": "SEL14TC with a third-party lens is accepted, with autofocus messages enabled.",
+    "AF_FULL": "SEL14TC with a third-party lens is accepted, with all of the lens's messages enabled.",
+}
+
+
+def cmd_lens_tc_test(action: str) -> int:
+    if action not in LENS_TC_ACTIONS:
+        raise ValueError(f"action must be one of: {', '.join(LENS_TC_ACTIONS)}")
+    module = load_verified_artifact(load_manifest(), f"lens_tc_{action.replace('-', '_')}")
+    with transport.live_camera() as cam:
+        cf = transport.CameraFiles(cam, readable={LENS_TC}, deletable={LENS_TC})
+        cf.preflight_ilce1_400()
+        raw = cf.run_module_once(module, LENS_TC, delete_receipt_after=True)
+
+    (make_session_dir(f"lens-tc-{action}") / "receipt.txt").write_bytes(raw)
+    lines = raw.decode("ascii", "replace").splitlines()
+    print("\n".join(lines))
+    mode = next((line.partition("=")[2] for line in lines if line.startswith("tc_mode=")), "")
+    if "STATUS=OK" not in lines or mode not in LENS_TC_MODES:
+        print("\n[FAIL] See STATUS above. Pull the battery to return the camera's RAM to normal.")
+        return 1
+    print(f"\n[OK] {LENS_TC_MODES[mode]}")
+    if mode != "STOCK":
+        print("     This is in RAM only. It applies when the lens next starts; a battery pull undoes it.")
+    return 0
+
+
 def cmd_cleanup() -> int:
     manifest = load_manifest()
     known_hashes = {meta["sha256"] for meta in manifest["artifacts"].values()}
@@ -746,6 +799,7 @@ def cmd_cleanup() -> int:
         NOR_BKP_PREFLIGHT,
         PRECAP_UNINSTALL,
         LENS_PROBE,
+        LENS_TC,
     }
     with transport.live_camera() as cam:
         cf = transport.CameraFiles(cam, readable=deletable, deletable=deletable)
@@ -760,7 +814,7 @@ def cmd_cleanup() -> int:
             removed_lib = True
         removed_receipts = [
             p.decode("ascii", "replace")
-            for p in (STAGE1_VERIFY_RO, STAGE1_VERIFY_UIPC, CL_ADMIN_REPORT, NOR_BKP_PREFLIGHT, LENS_PROBE)
+            for p in (STAGE1_VERIFY_RO, STAGE1_VERIFY_UIPC, CL_ADMIN_REPORT, NOR_BKP_PREFLIGHT, LENS_PROBE, LENS_TC)
             if cf.delete_path(p)
         ]
     print(f"[OK] Cleanup done. staging_removed={removed_lib}, receipts_removed={removed_receipts}")
@@ -900,6 +954,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_pl = sub.add_parser("probe-lens", help="Read-only capture of the camera's lens state (makes no flash changes)")
     p_pl.add_argument("--label", required=True, help="Name for this capture, e.g. A-sony or D-sigma-tc14")
 
+    p_tc = sub.add_parser("lens-tc-test", help="RAM-only test of SEL14TC with a third-party lens (needs Stage 1)")
+    p_tc.add_argument("action", choices=LENS_TC_ACTIONS)
+
     sub.add_parser("fetch-log", help="Download & decode runtime logs from camera RAM")
     sub.add_parser("cleanup", help="Exact-hash cleanup of temporary RAM staging files")
     return ap
@@ -939,6 +996,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_toggle_card_off(args.drive, disable=False)
         if args.cmd == "probe-lens":
             return cmd_probe_lens(args.label)
+        if args.cmd == "lens-tc-test":
+            return cmd_lens_tc_test(args.action)
         if args.cmd == "fetch-log":
             return cmd_fetch_log()
         if args.cmd == "uninstall-loader":

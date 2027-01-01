@@ -1884,6 +1884,7 @@ static void ensure_pc_stopped_unlocked(void) {
 }
 
 #include "r30.h"
+#include "lens_tc.h"
 static void finish_round_and_bypass_cp(u32 is_commit, int skip_snapshot, u64 t_now) {
     /* V1.68: Unconditionally guarantee CP slot[8].active is cleared BEFORE switching CP to BYPASS! */
     ensure_pc_stopped_unlocked();
@@ -1964,6 +1965,7 @@ static void finish_round_and_bypass_cp(u32 is_commit, int skip_snapshot, u64 t_n
 static void finalize_and_uninstall(u32 reason) {
     if(actual && !ubus_dma_is_ready())(void)cp_dma_setup();
     pause30();
+    tc_stop();
     umenu_detach();
     ufl23_cp_uninstall_clean();
     uai_shutdown_all(reason);
@@ -2023,6 +2025,7 @@ static void enter_suspend_pause_unlocked(u32 pexit) {
        stop and revalidate after the existing wake settle and BYPASS acknowledgement. */
     ready_count=active=quiet=0;
     if(pexit==TERM_USB_REPLUG && (request||actual)) recheck30();
+    if(pexit==TERM_USB_REPLUG) tc_stop();
     umenu_detach();
     ufl23_pause_for_suspend();
     uai_pause_for_suspend(1);
@@ -2214,6 +2217,7 @@ static int step_monitor_once(int s1, int s2, int c_key, u64 t_now) {
                         }
                     }
                     if (ok) {
+                        tc_wake();
                         (void)uai_cp_ensure_installed();
                         (void)ufl23_cp_ensure_installed();
                         write_cp_status_snapshot_unlocked();
@@ -2338,6 +2342,7 @@ static int step_monitor_once(int s1, int s2, int c_key, u64 t_now) {
             if(g_card_mode && !g_test_mode && !usb_now && g_env.appfw_base &&
                a1_feature_tick(any_key,s2,c_key,lv_menu,sh_now,rej,t_now))return 0;
             poll30(!!any_key | (!!s2<<1),rej,t_now);
+            tc_poll(!!any_key | (!!s2<<1),rej,t_now);
             umenu_poll(any_key, s2, c_key, lv_menu, sh_now, cur_subj, t_now, g_test_mode);
             if(r30_block_pre()){g_s1_hold_active=0;g_s1_clean_ticks=0;return 0;}
         }

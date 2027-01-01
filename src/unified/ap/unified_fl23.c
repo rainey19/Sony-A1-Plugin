@@ -1530,11 +1530,11 @@ static int fl_try_publish_ui(void) {
         return 0;
     }
 
-    /* 1. Verify dictionary counts strictly match post-RT842 (1351 / 5253 / 5253) */
+    /* 1. Verify dictionary counts strictly match post-RT842 (1352 / 5255 / 5255) */
     FlStdMap *m_set = (FlStdMap *)(g_appfw_base + FL_RVA_DICT_SETTING);
     FlStdMap *m_opt = (FlStdMap *)(g_appfw_base + FL_RVA_DICT_OPT);
     FlStdMap *m_par = (FlStdMap *)(g_appfw_base + FL_RVA_DICT_PARENT);
-    if (m_set->count != 1351u || m_opt->count != 5253u || m_par->count != 5253u) { g_fl_ui_step = 5u; return 0; }
+    if (m_set->count != 1352u || m_opt->count != 5255u || m_par->count != 5255u) { g_fl_ui_step = 5u; return 0; }
 
     /* 2. Verify private keys 1481 / 5201 / 5202 / 5203 are free */
     if (fl_rb_find(m_set, FL_OWNER) || fl_rb_find(m_opt, FL_X2) ||
@@ -1593,9 +1593,9 @@ static int fl_try_publish_ui(void) {
 
     /* 8. Publish complete 14-step reversible FlBindings (UXC + 4 OSD + dictionaries) */
     FlMount m = {
-        .settings = 1351u,
-        .options  = 5253u,
-        .parents  = 5253u,
+        .settings = 1352u,
+        .options  = 5255u,
+        .parents  = 5255u,
         .verified = 1u,
         .language = lang,
         .portrait = fl_cur_portrait(),
